@@ -1,0 +1,28 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: bus-logger-backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/bus_monitor.db}
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/models:/app/models
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "${PHONE_HTTPS_PORT:-8443}:${PHONE_HTTPS_PORT:-8443}"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: bus-logger-frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"
+    restart: unless-stopped
