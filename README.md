@@ -11,6 +11,12 @@ This checkout runs independently on port 8124. It has its own accounts, configur
 
 Only the dashboard port is shared. Keep the phone and laptop on the same local network for pairing. Internet access is required for the tunnel. Keep the local monitor available for an offline presentation.
 
+### Optional Pinggy fallback
+
+If Cloudflare cannot verify a link, close its tunnel and run **Share-Pinggy.cmd** while the demo is running. This explicitly uses a different provider. Windows OpenSSH must be installed. The launcher creates a separate local SSH key for this demo. It does not use your GitHub key.
+
+Wait for **Verified GateScribe link**. Pinggy may show a notice before the sign-in page. Check the address and choose **Enter site** for your own demo. Free tunnels expire in 60 minutes. The temporary hostname can include your public IP address. Share it only with your audience. Press **Ctrl+C** or run **Stop-Pinggy.cmd** to stop sharing earlier. The next run will issue a new address.
+
 **SISTec campus bus entry and exit register**
 
 GateScribe runs on the guard-room computer. It detects buses in a video or camera feed, tracks each bus across a virtual line, and records **Entry** or **Exit** with the local date, time and a snapshot. Guards can review crossings, correct mistakes and export daily, weekly, monthly or custom reports.
