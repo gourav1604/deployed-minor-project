@@ -213,10 +213,20 @@ def test_mp4_session_uses_capture_time_and_saves_unobstructed_proof(test_env):
 @pytest.mark.skipif(os.getenv("GATESCRIBE_TEST_DEMO", os.getenv("ASTRA_TEST_DEMO")) != "1", reason="Requires demo MP4 and local YOLO11n weights")
 def test_sistec_main_gate_recording(test_env, monkeypatch):
     from app.routers import cameras
+    from app.services import video_processor
     from app.services.recorded import MAIN_GATE_IN, MAIN_GATE_OUT
     from app.services.video_processor import SingleCameraRunner
 
     monkeypatch.setattr(settings, "YOLO_MODEL_PATH", str(BACKEND_DIR / "models" / "yolo11n.pt"))
+    render = video_processor._render_frame
+    previews = []
+
+    def observe(frame, tracks, line, **kwargs):
+        exiting = kwargs["exit_ids"]
+        previews.append((line, len(tracks), len(exiting), kwargs["flash_direction"]))
+        return render(frame, tracks, line, **kwargs)
+
+    monkeypatch.setattr(video_processor, "_render_frame", observe)
     runner = SingleCameraRunner()
     monkeypatch.setattr(cameras, "camera_runner", runner)
     preset = cameras.select_builtin_demo()
@@ -228,6 +238,9 @@ def test_sistec_main_gate_recording(test_env, monkeypatch):
         assert status["status"] == "COMPLETED", status
         assert status["processed_frames"] == 900 and status["duration_sec"] == 30
         assert status["inside_ref_y"] == MAIN_GATE_OUT.inside_ref_y
+        assert {flash for _, _, _, flash in previews if flash} == {"ENTRY", "EXIT"}
+        assert all(n > 0 and red == (n if line == MAIN_GATE_OUT else 0)
+                   for line, n, red, _ in previews)
     finally:
         runner.stop()
     with test_env["SessionLocal"]() as db:

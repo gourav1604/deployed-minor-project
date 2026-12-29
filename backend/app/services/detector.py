@@ -20,8 +20,9 @@ class YOLO11BusDetector:
     """YOLO11 detector filtering COCO bus class (5) on CPU/GPU."""
 
     BUS_CLASS_ID = 5
+    TRUCK_CLASS_ID = 7
 
-    def __init__(self, weights_path: Path, conf_threshold: float = 0.35) -> None:
+    def __init__(self, weights_path: Path, conf_threshold: float = 0.35, *, recorded: bool = False) -> None:
         self.weights_path = Path(weights_path)
         if not self.weights_path.exists() or not self.weights_path.is_file():
             raise ModelWeightsMissingError(
@@ -36,6 +37,7 @@ class YOLO11BusDetector:
 
         self.model = YOLO(str(self.weights_path))
         self.conf_threshold = conf_threshold
+        self.recorded = recorded
         self._recorded_boxes: OrderedDict[tuple, List[DetectionBox]] = OrderedDict()
 
     def detect_recorded(self, frame_bgr: np.ndarray) -> List[DetectionBox]:
@@ -51,9 +53,14 @@ class YOLO11BusDetector:
         return boxes
 
     def detect(self, frame_bgr: np.ndarray) -> List[DetectionBox]:
+        # A truck can generate overlapping bus and truck proposals. Let them
+        # compete in the same NMS pass before feeding only buses to ByteTrack.
+        classes = [self.BUS_CLASS_ID, self.TRUCK_CLASS_ID] if self.recorded else [self.BUS_CLASS_ID]
         results = self.model.predict(
             source=frame_bgr,
-            classes=[self.BUS_CLASS_ID],
+            imgsz=512 if self.recorded else 640,
+            classes=classes,
+            agnostic_nms=self.recorded,
             # ByteTrack needs these lower-confidence candidates for its
             # second matching pass when a bus is partially obscured.
             conf=min(self.conf_threshold, TRACK_LOW_THRESHOLD),
@@ -70,6 +77,8 @@ class YOLO11BusDetector:
         conf_arr = boxes.conf.cpu().numpy()
         cls_arr = boxes.cls.cpu().numpy()
         for (x1, y1, x2, y2), conf, cls_id in zip(xyxy_arr, conf_arr, cls_arr):
+            if int(cls_id) != self.BUS_CLASS_ID:
+                continue
             boxes_out.append(
                 DetectionBox(
                     x1=float(x1),

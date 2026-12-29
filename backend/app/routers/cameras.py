@@ -310,6 +310,14 @@ def _select_video(path: Path, recording_start: str | None) -> CameraConfigOut:
     if path == DEMO_PATH:
         # Preserve the original single-camera preset for older local bundles.
         line = MAIN_GATE_IN if is_main_gate_demo(path) else VirtualLineConfig(.20, .40, .60, .40, .40, .75)
+    elif cfg.video_uri == str(DEMO_PATH) or not cfg.video_uri:
+        # A new road view should not inherit the narrow two-pillar SISTec gate.
+        # Keep the chosen inside direction. Subsequent uploads retain calibration.
+        inside_above = cfg.inside_ref_y < (cfg.line_y1 + cfg.line_y2) / 2
+        line = VirtualLineConfig(.05, .55, .95, .55, .5, .17 if inside_above else .85, .02)
+    else:
+        line = None
+    if line:
         cfg.line_x1, cfg.line_y1 = line.x1, line.y1
         cfg.line_x2, cfg.line_y2 = line.x2, line.y2
         cfg.inside_ref_x, cfg.inside_ref_y = line.inside_ref_x, line.inside_ref_y

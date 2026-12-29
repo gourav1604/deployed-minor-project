@@ -46,6 +46,25 @@ def test_lan_service_does_not_serve_register_or_admin(test_env):
             assert phone.get(path).status_code == 404
 
 
+def test_pairing_retries_an_unreadable_qr_without_changing_link(monkeypatch):
+    from app.routers import phone
+    link = "https://192.168.10.8:8543/phone#key=test-only-qr-link"
+    reader = cv2.QRCodeDetector()
+    attempts = []
+
+    class FirstMaskUnreadable:
+        def detectAndDecode(self, image):
+            attempts.append(image.shape)
+            if len(attempts) == 1:
+                return "", None, None
+            return reader.detectAndDecode(image)
+
+    monkeypatch.setattr(phone.cv2, "QRCodeDetector", FirstMaskUnreadable)
+    png = phone._pairing_png(link)
+    assert len(attempts) >= 3
+    assert reader.detectAndDecode(cv2.imdecode(np.frombuffer(png, np.uint8), 0))[0] == link
+
+
 def test_recorded_preview_stream_requires_auth_and_stays_in_its_session(client, user_headers, monkeypatch):
     frames = iter([(True, 2, b"first-jpeg"), (True, 2, b"first-jpeg"), (False, 3, b"last-jpeg")])
     requests = []

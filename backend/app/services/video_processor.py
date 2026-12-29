@@ -30,7 +30,6 @@ from app.services.recorded import (
     PlaybackClock, RecordedAnalysis, media_times, open_recording, read_frame, resize_max_width,
 )
 from app.services.tracker import BusTracker
-from app.services.time_utils import now_in_configured_tz
 
 
 _control_lock = threading.RLock()
@@ -278,7 +277,7 @@ def recorded_detector(conf_threshold: float | None = None) -> YOLO11BusDetector:
             conf_threshold = settings.DETECTION_CONF_THRESHOLD
         key = (path, stamp, conf_threshold, YOLO11BusDetector)
         if _recorded_model is None or _recorded_model[0] != key:
-            detector = YOLO11BusDetector(weights_path=path, conf_threshold=conf_threshold)
+            detector = YOLO11BusDetector(weights_path=path, conf_threshold=conf_threshold, recorded=True)
             detector.detect(np.zeros((360, 640, 3), dtype=np.uint8))
             _recorded_model = key, detector
         return _recorded_model[1]
@@ -596,8 +595,10 @@ class SingleCameraRunner:
             self._frame_jpeg = None
             self._recording_start = None
             self._line_override = None
-            if cfg.source_type == "RECORDED_VIDEO":
-                self._recording_start = datetime.fromisoformat(cfg.recording_start) if cfg.recording_start else now_in_configured_tz()
+            if cfg.source_type == "RECORDED_VIDEO" and cfg.recording_start:
+                # Only a user-specified recording has a historical time origin.
+                # For a demo use the clock at the crossing, including after a pause.
+                self._recording_start = datetime.fromisoformat(cfg.recording_start)
             self._pause_ev.clear()
             self._cancel_ev.clear()
             self._running = True
@@ -653,13 +654,23 @@ class SingleCameraRunner:
         flash_until = 0.0
         flash_dir = None
         count = 0
-        last_sample_pts = None
+        samples = 0
+        rate_start = None
         analysis_line = None
 
-        def apply_samples(index: int):
-            nonlocal flash_dir, flash_until, last_sample_pts, analysis_line
-            for sample in analysis.due(index):
+        def buffering():
+            with self._lock:
+                if self._status == "RUNNING":
+                    self._status = "BUFFERING"
+                    self._fps = 0.0
+
+        def apply_samples(index: int, *, draining=False):
+            nonlocal flash_dir, flash_until, analysis_line, samples, rate_start
+            for sample in analysis.due(index, None if draining else self._cancel_ev, buffering):
                 if self._cancel_ev.is_set():
+                    return
+                # A pause may have arrived while waiting for the detector.
+                if not draining and self._pause_ev.is_set() and not clock.wait(pts):
                     return
                 if sample.line_override != analysis_line:
                     # Switch on the sample clock, even if playback is already ahead.
@@ -673,10 +684,19 @@ class SingleCameraRunner:
                     video_time_sec=sample.pts, db=db, frame_bgr=sample.frame,
                     snapshots_dir=settings.snapshots_path,
                 )
+                # Count real samples presented per wall second, excluding manual
+                # pauses. The interval between file timestamps is not throughput.
+                tick = time.perf_counter() - clock.paused_seconds
+                if rate_start is None:
+                    rate_start = tick
+                else:
+                    samples += 1
                 with self._lock:
-                    if last_sample_pts is not None:
-                        self._fps = _update_ema_fps(self._fps, sample.pts - last_sample_pts)
-                    last_sample_pts = sample.pts
+                    if self._status == "BUFFERING":
+                        self._status = "RUNNING"
+                    if tick - rate_start >= 1:
+                        self._fps = samples / (tick - rate_start)
+                        samples, rate_start = 0, tick
                     self._suppressed_duplicates = engine.suppressed_duplicates_total
                     if events:
                         flash_dir = events[-1].event_type
@@ -687,6 +707,9 @@ class SingleCameraRunner:
 
         with analysis:
             analysis.prime(self._cancel_ev)
+            with self._lock:
+                if self._status == "STARTING":
+                    self._status = "RUNNING"
             next_preview = 0.0
             last_preview = 0.0
             for index, pts in enumerate(media_times(cap, analysis.fps)):
@@ -707,10 +730,21 @@ class SingleCameraRunner:
                 if not clock.wait(pts):
                     break
                 apply_samples(index)
+                if self._cancel_ev.is_set():
+                    break
+                clock.resync(pts)
                 preview_line = analysis.line_override_at(pts)
                 tracks = analysis.tracks_at(pts)
                 flash = flash_dir if preview_line == analysis_line and time.perf_counter() < flash_until else None
-                annotated = _render_frame(frame, tracks, preview_line or line_cfg, flash_direction=flash)
+                # The preset has separate cameras. On a mixed road only a
+                # confirmed crossing changes that particular bus's direction.
+                if analysis.main_gate_demo:
+                    exit_ids = {t.track_id for t in tracks} if preview_line else set()
+                else:
+                    exit_ids = {t.track_id for t in tracks if (state := engine.tracks.get(t.track_id))
+                                and state.last_emitted_direction == "EXIT"}
+                annotated = _render_frame(frame, tracks, preview_line or line_cfg,
+                                          flash_direction=flash, exit_ids=exit_ids)
                 ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
                 if not ok:
                     raise ValueError("Cannot encode recording preview.")
@@ -734,7 +768,7 @@ class SingleCameraRunner:
                     self._status = "FINALIZING"
                 # Let slow CPUs finish every sample, including a last-frame crossing.
                 while analysis.pending() and not self._cancel_ev.is_set():
-                    apply_samples(count - 1)
+                    apply_samples(count - 1, draining=True)
                     if analysis.after is not None:
                         raise ValueError("Recording decoders returned different frame counts.")
                     if analysis.pending():
@@ -744,17 +778,18 @@ class SingleCameraRunner:
         return count
 
     def _run_loop(self, cfg: CameraConfig, session_factory: sessionmaker[Session]) -> None:
-        line_cfg = VirtualLineConfig(
-            x1=cfg.line_x1,
-            y1=cfg.line_y1,
-            x2=cfg.line_x2,
-            y2=cfg.line_y2,
-            inside_ref_x=cfg.inside_ref_x,
-            inside_ref_y=cfg.inside_ref_y,
-            hysteresis_margin=cfg.hysteresis_margin,
-        )
         db: Optional[Session] = None
         try:
+            # A damaged saved line must leave the monitor restartable.
+            line_cfg = VirtualLineConfig(
+                x1=cfg.line_x1,
+                y1=cfg.line_y1,
+                x2=cfg.line_x2,
+                y2=cfg.line_y2,
+                inside_ref_x=cfg.inside_ref_x,
+                inside_ref_y=cfg.inside_ref_y,
+                hysteresis_margin=cfg.hysteresis_margin,
+            )
             detector, tracker, engine, db = _build_pipeline_components(
                 line_cfg=line_cfg,
                 conf_threshold=settings.DETECTION_CONF_THRESHOLD,
@@ -786,7 +821,9 @@ class SingleCameraRunner:
                     total_frames = 0
 
                 with self._lock:
-                    self._status = "PAUSED" if self._pause_ev.is_set() else "RUNNING"
+                    if not self._cancel_ev.is_set():
+                        self._status = "PAUSED" if self._pause_ev.is_set() else (
+                            "STARTING" if cfg.source_type == "RECORDED_VIDEO" else "RUNNING")
                     self._source_fps = fps
                     self._total_frames = total_frames
 
@@ -920,6 +957,7 @@ def _render_frame(
     tracked,
     line_cfg: VirtualLineConfig,
     flash_direction: Optional[str] = None,
+    exit_ids: set[int] | None = None,
 ) -> np.ndarray:
     img = frame_bgr.copy()
     fh, fw = img.shape[:2]
@@ -949,7 +987,8 @@ def _render_frame(
 
     for t in tracked:
         x1, y1, x2, y2 = int(t.x1), int(t.y1), int(t.x2), int(t.y2)
-        box_color = (115, 108, 255) if flash_direction == "EXIT" else (148, 251, 62)
+        exiting = t.track_id in exit_ids if exit_ids is not None else flash_direction == "EXIT"
+        box_color = (115, 108, 255) if exiting else (148, 251, 62)
         cv2.rectangle(img, (x1, y1), (x2, y2), box_color, 2)
         bx, by = int((t.x1 + t.x2) / 2.0), int(t.y2)
         cv2.circle(img, (bx, by), 4, (20, 184, 166), -1)

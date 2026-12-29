@@ -1,4 +1,4 @@
-"""Recorded video has two clocks. Only presentation follows wall time."""
+"""Time recorded playback against the source, with bounded detector lookahead."""
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event
-from typing import Iterator
+from typing import Callable, Iterator
 
 import cv2
 import numpy as np
@@ -107,7 +107,7 @@ def preview_tracks(before: Sample | None, after: Sample | None, pts: float) -> l
 
 
 class RecordedAnalysis:
-    """Bounded lookahead. Slow inference never blocks playback or skips samples."""
+    """Decode ahead, but publish samples only when their video frames are due."""
 
     def __init__(self, path: str, fps: float, width: int, stride: int,
                  detector: YOLO11BusDetector, tracker: BusTracker):
@@ -116,7 +116,8 @@ class RecordedAnalysis:
         # Keep at least the original sample rate, using more frames on low-FPS clips.
         self.stride = max(1, min(stride, int(fps / 12)))
         self.detector, self.tracker = detector, tracker
-        self.queue: Queue[Sample] = Queue(maxsize=16)
+        # About two seconds at 15 samples/s, bounded even for long uploads.
+        self.queue: Queue[Sample] = Queue(maxsize=32)
         self.stop = Event()
         self.before: Sample | None = None
         self.after: Sample | None = None
@@ -203,21 +204,44 @@ class RecordedAnalysis:
         return count
 
     def prime(self, cancel: Event) -> None:
-        # A small head start provides the next keyframe for interpolation.
-        until = time.perf_counter() + 1.2
-        while self.queue.qsize() < 12 and not self.job.done() and time.perf_counter() < until:
+        # Absorb short CPU spikes without delaying replay of an already cached clip.
+        target = min(self.queue.maxsize, math.ceil(1.25 * self.fps / self.stride))
+        until = time.perf_counter() + 1.8
+        while self.queue.qsize() < target and not self.job.done() and time.perf_counter() < until:
             if cancel.wait(.005):
                 return
 
-    def due(self, index: int) -> Iterator[Sample]:
+    def due(self, index: int, cancel: Event | None = None,
+            on_stall: Callable[[], None] | None = None) -> Iterator[Sample]:
+        """Wait only for scheduled samples, never for a future interpolation point.
+
+        The renderer must not run past a pending detection. During shutdown and
+        final draining the caller can still use the nonblocking form.
+        """
         if self.job.done():
             self.job.result()  # surface worker failures during playback
+        started = time.perf_counter()
         while True:
             if self.after is None:
-                try:
-                    self.after = self.queue.get_nowait()
-                except Empty:
+                expected = 0 if self.before is None else self.before.index + self.stride
+                wait = cancel is not None and expected <= index
+                if wait and cancel.is_set():
                     return
+                try:
+                    self.after = self.queue.get(timeout=.025 if wait else 0)
+                except Empty:
+                    if not wait:
+                        return
+                    if self.job.done():
+                        count = self.job.result()
+                        if self.queue.empty():
+                            if count <= index:
+                                raise ValueError("The recording ended early during detection. Check the video file.")
+                            raise ValueError("Missing detection sample for recording frame.")
+                    if on_stall and time.perf_counter() - started > .2:
+                        on_stall()
+                        on_stall = None
+                    continue
             if self.after.index > index:
                 return
             self.before, self.after = self.after, None
@@ -231,6 +255,7 @@ class PlaybackClock:
     def __init__(self, cancel: Event, pause: Event):
         self.cancel, self.pause = cancel, pause
         self.start = time.perf_counter()
+        self.paused_seconds = 0.0
 
     def wait(self, pts: float) -> bool:
         while not self.cancel.is_set():
@@ -238,7 +263,9 @@ class PlaybackClock:
                 paused_at = time.perf_counter()
                 while self.pause.is_set() and not self.cancel.wait(.01):
                     pass
-                self.start += time.perf_counter() - paused_at
+                duration = time.perf_counter() - paused_at
+                self.start += duration
+                self.paused_seconds += duration
                 continue
             remaining = self.start + pts - time.perf_counter()
             if remaining <= 0:
@@ -248,3 +275,9 @@ class PlaybackClock:
 
     def behind(self, pts: float, fps: float) -> bool:
         return time.perf_counter() - self.start - pts > 1 / min(fps, 30)
+
+    def resync(self, pts: float) -> None:
+        # Don't race through the next buses to catch up after a detector stall.
+        now = time.perf_counter()
+        if now - self.start - pts > .10:
+            self.start = now - pts

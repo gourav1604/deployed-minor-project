@@ -8,6 +8,7 @@ import time
 from typing import Literal, Optional
 
 import cv2
+import numpy as np
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, StreamingResponse, Response
 
@@ -349,14 +350,33 @@ def phone_camera_page() -> HTMLResponse:
     return HTMLResponse(content=_PHONE_PAGE_HTML, headers={"Cache-Control": "no-store"})
 
 
+def _pairing_png(url: str) -> bytes:
+    """Keep the pairing link fixed while trying alternative standard QR masks."""
+    reader = cv2.QRCodeDetector()
+    full_size = None
+    for mask in (None, *range(8)):
+        buf = io.BytesIO()
+        qrcode.make(url, mask_pattern=mask, box_size=8, border=4).save(buf, format="PNG")
+        png = buf.getvalue()
+        image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+        if reader.detectAndDecode(image)[0] != url:
+            continue
+        full_size = png
+        # Check the size shown in PhonePairing as well as the source PNG.
+        preview = cv2.resize(image, (170, 170), interpolation=cv2.INTER_AREA)
+        if reader.detectAndDecode(preview)[0] == url:
+            return png
+    if full_size is not None:
+        return full_size
+    raise HTTPException(503, "QR unavailable. Use the manual pairing link.")
+
+
 @router.get("/api/phone/qr")
 def pairing_code(index: int = Query(0, ge=0), _admin: UserOut = Depends(require_admin)):
     urls = phone_runner.get_status()["lan_urls"]
     if index >= len(urls):
         raise HTTPException(404, "No phone link is available on that network.")
-    buf = io.BytesIO()
-    qrcode.make(urls[index]).save(buf, format="PNG")
-    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+    return Response(_pairing_png(urls[index]), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/phone/frame")

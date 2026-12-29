@@ -50,6 +50,9 @@ if __name__ == "__main__":
     print(f"\nOpen http://127.0.0.1:{port} in the laptop browser. Press Ctrl+C here to stop.", flush=True)
     os.chdir(backend)
     os.environ.setdefault("YOLO_CONFIG_DIR", str(backend / "data/.ultralytics"))
+    # Model and dependencies have already been installed and checked by prepare().
+    os.environ.setdefault("YOLO_OFFLINE", "true")
+    os.environ.setdefault("YOLO_AUTOINSTALL", "False")
     # Keep native thread pools from competing with preview decoding and Chrome.
     os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
     os.environ.setdefault("OMP_NUM_THREADS", "4")

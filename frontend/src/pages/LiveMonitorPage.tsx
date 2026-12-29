@@ -136,6 +136,7 @@ function DetectionPanel({ source, cameras, admin, refresh, offline }: {
   const selected = video.source_type === source;
   const running = status.running;
   const paused = status.status === "PAUSED";
+  const buffering = recorded && status.status === "BUFFERING";
   const transition = ["STARTING", "STOPPING", "FINALIZING"].includes(status.status);
   const hasVideo = selected && !!video.source_label;
   const canStream = !offline && (!mobile || phone.connected);
@@ -160,6 +161,12 @@ function DetectionPanel({ source, cameras, admin, refresh, offline }: {
       .catch((e) => { if (!controller.signal.aborted) setError(message(e)); });
     return () => controller.abort();
   }, [admin, recorded, hasVideo]);
+
+  useEffect(() => {
+    setStreamError(false);
+    setFlash(null);
+    window.clearTimeout(timer.current);
+  }, [sessionId, source]);
 
   useEffect(() => {
     if (!streamError) return;
@@ -243,6 +250,8 @@ function DetectionPanel({ source, cameras, admin, refresh, offline }: {
   const previewImage = preview ? stream : (recorded && video.processed_frames === 0 && !running ? still : null);
   const image = stream || still;
   const statusText = offline ? "Offline" : paused ? "Paused"
+    : buffering ? "Syncing detection" : status.status === "FAILED" ? "Failed"
+    : recorded && status.status === "STARTING" ? "Preparing video"
     : status.status === "FINALIZING" ? "Finishing detection" : transition ? (status.status === "STOPPING" ? "Stopping" : "Starting")
     : running ? (mobile && !phone.connected ? "Reconnecting" : "Detecting")
     : status.status === "COMPLETED" ? "Completed" : browser && phone.connected ? "Connected · Preview only" : "Stopped";
@@ -268,7 +277,8 @@ function DetectionPanel({ source, cameras, admin, refresh, offline }: {
             : image ? <img className="am-feed" src={image} alt={sourceNames[source]} onError={() => setStreamError(true)} />
             : <div className="am-empty">
                 <Video size={30} />
-                {running ? (mobile && !phone.connected ? "Waiting for phone frames. Keep the phone camera open." : "Waiting for the first frame…")
+                {running ? (mobile && !phone.connected ? "Waiting for phone frames. Keep the phone camera open."
+                  : recorded ? "Preparing the video and bus detector…" : "Waiting for the first frame…")
                   : upload && savedVideo ? `Start detection on ${savedVideo} or choose a different recording in Camera Setup.`
                   : upload ? (video.demo_available ? "Start the included SISTec demo or upload a recording in Camera Setup." : "Upload a recording in Camera Setup to begin detection.")
                   : recorded && hasVideo ? "Loading preview…"
@@ -329,7 +339,7 @@ function DetectionPanel({ source, cameras, admin, refresh, offline }: {
         <span>{recorded || rtsp ? hasVideo ? video.source_label : sourceNames[source] : sourceNames[source]}</span>
         {mobile && <span>{phone.connected ? "Connected" : "Not connected"}</span>}
         {recorded && !!video.source_fps && <span>{video.source_fps.toFixed(1)} source FPS</span>}
-        <span>{status.fps.toFixed(1)} {recorded ? "detection FPS" : "FPS"}</span>
+        <span>{recorded && (!running || paused || buffering || !status.fps) ? "–" : status.fps.toFixed(1)} {recorded ? "detection FPS" : "FPS"}</span>
         <span>{status.active_tracks.length} tracked</span>
         <span>{status.suppressed_duplicates} duplicates blocked</span>
         {status.active_tracks.map((t) => <span key={t.track_id}>Bus confidence {Math.round(t.conf * 100)}%</span>)}

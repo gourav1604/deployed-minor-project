@@ -120,7 +120,7 @@ function CameraForm({ initial }: { initial: CameraSettings }) {
         data.set("file", file);
         if (recording) data.set("recording_start", recording);
         apply(await apiRequest<CameraSettings>("/api/camera/upload-video", { method: "POST", body: data }));
-        setNotice(`${file.name} uploaded. Check the line against this frame before starting.`);
+        setNotice(`${file.name} uploaded. Cover the bus lanes with the line and place the green point inside campus. Check the direction before starting.`);
       }
     });
   }
@@ -186,7 +186,7 @@ function CameraForm({ initial }: { initial: CameraSettings }) {
               <label>Recording start ({settings?.timezone ?? "local time"})
                 <input type="datetime-local" step="1" value={recording} disabled={locked} onChange={(e) => setRecording(e.target.value)} />
               </label>
-              <p>Leave blank to use playback start. Each crossing uses the video time offset. Demo logs stay separate from live records.</p>
+              <p>Leave blank to log crossings as they happen during playback. Set a start time to use the recording’s original timeline. Demo logs stay separate from live records.</p>
             </div>
           </>}
           {phone && <div className="am-wrap">

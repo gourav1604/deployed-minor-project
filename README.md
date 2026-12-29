@@ -68,7 +68,7 @@ python scripts/start.py
 
 1. Sign in as administrator and open **Camera Setup → Demo video → Upload video**. Select a local MP4, AVI, MOV or MKV file up to 250 MB. A stationary camera with the entire crossing in view works best.
 2. Drag the two blue endpoints across the lane. Place the green point on the side **inside campus**. A bus crossing toward that side is an entry. A crossing in the opposite direction is an exit. Use **Flip direction** if the directions are reversed.
-3. Optionally set **Recording start** for a prerecorded date and time. Leaving it blank uses the time playback begins.
+3. Leave **Recording start** blank to log the local time at each crossing, including after a pause. To reconstruct the original timeline, enter the date and time of the first frame. GateScribe then adds each crossing's video offset.
 4. Choose **Save and open monitor → Start detection**. Watch the tracking boxes and crossing line. Allow **Finishing detection** to reach **Completed** so the last samples are processed.
 5. Open **Event Register** in **Demo mode**. Select a crossing to check its date, time and snapshot. Restarting a recording creates another session.
 
@@ -125,7 +125,9 @@ SQLite data, snapshots, camera settings, uploaded videos and local certificates 
 
 The React and TypeScript dashboard talks to a FastAPI service. OpenCV reads the frames, YOLO11n detects buses and ByteTrack assigns temporary track IDs. GateScribe checks the bottom centre of each box against the bounded virtual line. A margin around the line and duplicate suppression reduce repeated events. SQLite stores the register.
 
-Playback follows the recording timestamps. Detection processes sampled frames separately. If the computer is busy, playback can advance ahead of the detector. The preview may interpolate boxes, while crossings and snapshots use analyzed frames. Lighting, occlusion, camera movement and missing frames can affect the count. A bus already beyond the line when detection starts has no observed crossing.
+For recordings, YOLO uses a 512-pixel input and maps the results back to the preview size. A short buffer lets detection run ahead. If a result is late, playback waits for it before displaying the matching frame. **Syncing detection** means the computer is catching up. Source FPS describes the video file. Detection FPS measures the number of analyzed samples delivered per second during playback, excluding manual pauses.
+
+The SISTec preset shows green boxes at IN and red boxes at OUT. On an uploaded road view, a confirmed exit turns that bus's box red. The preview can interpolate nearby boxes. Only analyzed frames can create events and snapshots. Lighting, occlusion, camera movement and missing frames can affect the count. A bus already beyond the line when detection starts has no observed crossing.
 
 The project covers gate crossings only. It does not identify individual buses, read number plates or track routes or GPS positions.
 
@@ -139,6 +141,7 @@ The project covers gate crossings only. It does not identify individual buses, r
 | No built-in video button | Upload your own recording, or install the private MP4 at the exact path above and restart. |
 | The model download fails | Check access to GitHub release assets, then run `python scripts/download_models.py` and restart. If a checksum fails, move the old model aside first. |
 | No crossings appear | Verify the selected data source and date filter. Check that a bus crosses between the endpoints and moves beyond the margin. |
+| The monitor shows **Syncing detection** | Close other CPU-intensive applications. Leave GateScribe running between rehearsal and presentation. It reuses predictions for identical video frames while tracking and logging each new session separately. |
 | Phone preview is missing | Check the selected LAN address, OpenSSL, pairing code and access to port 8543 on the trusted private network. |
 | Spreadsheet will not open | Download from a regular browser window. Check that the saved file ends in `.csv` or `.xlsx` and open it in a spreadsheet application. |
 

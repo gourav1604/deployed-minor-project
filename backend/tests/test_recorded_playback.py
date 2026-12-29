@@ -62,6 +62,43 @@ def test_interpolation_is_preview_only():
     assert recorded.preview_tracks(a, None, .5) == []
 
 
+def test_recorded_detection_compares_trucks_but_tracks_only_buses():
+    detector = YOLO11BusDetector.__new__(YOLO11BusDetector)
+    detector.recorded = True
+    detector.conf_threshold = .35
+
+    class Boxes:
+        def __len__(self):
+            return 2
+
+        @staticmethod
+        def tensor(values):
+            return SimpleNamespace(cpu=lambda: SimpleNamespace(numpy=lambda: np.array(values)))
+
+    boxes = Boxes()
+    boxes.cls = boxes.tensor([7, 5])
+    boxes.conf = boxes.tensor([.9, .8])
+    boxes.xyxy = boxes.tensor([[0, 0, 30, 40], [45, 20, 70, 45]])
+
+    def predict(**kwargs):
+        assert kwargs["imgsz"] == 512 and kwargs["agnostic_nms"]
+        assert kwargs["classes"] == [5, 7]
+        return [SimpleNamespace(boxes=boxes)]
+
+    detector.model = SimpleNamespace(predict=predict)
+    result = detector.detect(np.zeros((48, 80, 3), dtype=np.uint8))
+    assert len(result) == 1 and result[0].cls_id == 5 and result[0].x1 == 45
+
+
+def test_invalid_saved_gate_does_not_leave_a_running_worker(test_env):
+    from app.services.video_processor import CameraConfig
+    runner = SingleCameraRunner()
+    runner._running = True
+    runner._run_loop(CameraConfig(line_x1=.4, line_x2=.4), test_env["SessionLocal"])
+    assert not runner.is_running() and runner._status == "FAILED"
+    assert "identical" in runner._error_message
+
+
 def test_main_gate_cut_is_specific_to_installed_clip(tmp_path, monkeypatch):
     import hashlib
 
@@ -86,7 +123,7 @@ def test_main_gate_cut_is_specific_to_installed_clip(tmp_path, monkeypatch):
     assert worker.tracks_at(15.01) == []  # Old detections cannot appear in the new view.
 
 
-def test_slow_detector_does_not_block_preview_or_lose_late_events(monkeypatch):
+def test_slow_detector_keeps_box_in_sync_and_preserves_last_event(monkeypatch):
     values = [0, 1, 2, 3, 2, 5, 6, 7, 8]
     worker_clip = Clip(values)
     monkeypatch.setattr(recorded, "open_recording", lambda path: worker_clip)
@@ -103,25 +140,69 @@ def test_slow_detector_does_not_block_preview_or_lose_late_events(monkeypatch):
         samples.append((kwargs["video_time_sec"], kwargs["frame_bgr"][0, 0, 0]))
         return [SimpleNamespace(event_type="EXIT")] if len(samples) == 5 else []
 
-    engine = SimpleNamespace(process_frame_tracks=evaluate, suppressed_duplicates_total=0,
+    engine = SimpleNamespace(process_frame_tracks=evaluate, suppressed_duplicates_total=0, tracks={},
                              last_event_text="Exit")
+    bus = TrackedObject(1, 10, 10, 25, 30, .85)
     analysis = recorded.RecordedAnalysis("test", 25, 80, 2, SimpleNamespace(detect=detect),
-                                         SimpleNamespace(update=lambda boxes, frame: []))
+                                         SimpleNamespace(update=lambda boxes, frame: [bus]))
+    monkeypatch.setattr(analysis, "prime", lambda cancel: None)
     runner = SingleCameraRunner()
+    runner._status = "RUNNING"
     runner._total_frames = len(values)
     line = VirtualLineConfig(.1, .5, .9, .5, .4, .75)
     with ThreadPoolExecutor(max_workers=1) as pool:
         job = pool.submit(runner._play_recording, Clip(values), analysis, engine, None, line)
         try:
             with runner._frame_ready:
-                assert runner._frame_ready.wait_for(lambda: runner._frame_seq == len(values), 3)
-            assert not job.done() and len(samples) == 3
+                assert runner._frame_ready.wait_for(lambda: runner._processed_frames == 6, 3)
+                # Stall at index 6 for longer than the old 250 ms timeout.
+                assert not runner._frame_ready.wait_for(lambda: runner._processed_frames > 6, .35)
+                assert runner._status == "BUFFERING"
+                assert runner._active_tracks and len(samples) == 3
+            assert not job.done()
         finally:
             release.set()
         assert job.result(timeout=3) == len(values)
     assert calls == [0, 2, 6, 8]
     assert samples == [(0, 0), (.08, 2), (.16, 2), (.24, 6), (.32, 8)]
     assert runner._last_event_type == "EXIT" and worker_clip.closed
+    assert runner._active_tracks and runner._processed_frames == len(values)
+
+
+def test_cancel_when_detector_is_late():
+    worker = recorded.RecordedAnalysis("test", 25, 80, 2, None, None)
+    worker.job = SimpleNamespace(done=lambda: False)
+    cancel = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        stalled = Event()
+        future = pool.submit(lambda: list(worker.due(0, cancel, stalled.set)))
+        try:
+            assert stalled.wait(2)
+        finally:
+            cancel.set()
+        assert future.result(timeout=1) == []
+
+
+def test_exit_color_does_not_require_a_flash_or_recolor_other_buses():
+    from app.services.video_processor import _render_frame
+    frame = np.zeros((320, 640, 3), dtype=np.uint8)
+    buses = [TrackedObject(1, 20, 40, 120, 155, .9), TrackedObject(2, 250, 40, 380, 155, .9)]
+    for flash in (None, "EXIT"):
+        result = _render_frame(frame, buses, recorded.MAIN_GATE_OUT, flash, exit_ids={2})
+        assert tuple(result[100, 20]) == (148, 251, 62)
+        assert tuple(result[100, 250]) == (115, 108, 255)
+
+
+def test_upload_does_not_inherit_pillar_span(test_env, monkeypatch):
+    from app.routers import cameras
+    from app.services.video_processor import CameraConfig, save_camera_config
+    monkeypatch.setattr(cameras, "capture_preview_jpeg", lambda path: b"frame")
+    monkeypatch.setattr(cameras, "camera_runner", SingleCameraRunner())
+    save_camera_config(CameraConfig(source_uri=str(cameras.DEMO_PATH), line_x1=.31, line_x2=.65,
+                                    inside_ref_y=.17, phone_key="test"))
+    uploaded = cameras._select_video(test_env["tmp_path"] / "lane.mp4", None)
+    assert uploaded.line_x1 < .1 and uploaded.line_x2 > .9
+    assert uploaded.inside_ref_y < uploaded.line_y1
 
 
 def test_cancel_with_full_lookahead_releases_decoder(monkeypatch):
@@ -130,7 +211,7 @@ def test_cancel_with_full_lookahead_releases_decoder(monkeypatch):
     filled = Event()
 
     def detect(frame):
-        if frame[0, 0, 0] == 16:
+        if frame[0, 0, 0] == worker.queue.maxsize:
             filled.set()
         return []
 
