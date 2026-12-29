@@ -46,7 +46,9 @@ def prepare():
 
 if __name__ == "__main__":
     prepare()
-    port = os.environ.setdefault("DASHBOARD_PORT", "8123")
+    port = os.environ.setdefault("DASHBOARD_PORT", "8124")
+    os.environ.setdefault("APP_ENV", "production")
+    os.environ.setdefault("PHONE_HTTPS_PORT", "8544")
     print(f"\nOpen http://127.0.0.1:{port} in the laptop browser. Press Ctrl+C here to stop.", flush=True)
     os.chdir(backend)
     os.environ.setdefault("YOLO_CONFIG_DIR", str(backend / "data/.ultralytics"))

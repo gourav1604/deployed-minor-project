@@ -52,22 +52,22 @@ type View = {
 const scenes: View[] = [
   {
     sign: "IN", title: "Campus entry", detail: "Rear view · Entering campus",
-    src: __GATE_SCENES__ ? "/sistec-gate/entry.webp" : diagram(true),
+    src: __GATE_SCENES__ ? "/api/sistec-gate/entry.webp" : diagram(true),
     alt: "Rear and side of a yellow SISTec bus entering campus through the IN gate",
   },
   {
     sign: "OUT", title: "Campus exit", detail: "Rear view · Moving away from the camera",
-    src: __GATE_SCENES__ ? "/sistec-gate/exit.webp" : diagram(false),
+    src: __GATE_SCENES__ ? "/api/sistec-gate/exit.webp" : diagram(false),
     alt: "Rear of a yellow SISTec bus leaving campus through the OUT gate",
   },
 ];
 
 const originals: View[] = [
-  { sign: "IN", approaching: true, title: "Entry gate", detail: "Into campus", src: "/sistec-gate/in.jpg",
+  { sign: "IN", approaching: true, title: "Entry gate", detail: "Into campus", src: "/api/sistec-gate/in.jpg",
     alt: "Blue IN signs on both pillars of the tree-lined entrance" },
-  { sign: "OUT", title: "Exit gate", detail: "Out of campus", src: "/sistec-gate/out.jpg",
+  { sign: "OUT", title: "Exit gate", detail: "Out of campus", src: "/api/sistec-gate/out.jpg",
     alt: "Blue OUT signs beside the yellow guard room" },
-  { title: "Side view", detail: "Main gate", src: "/sistec-gate/side.jpg",
+  { title: "Side view", detail: "Main gate", src: "/api/sistec-gate/side.jpg",
     alt: "Side view of the white metal gate and red pillars" },
 ];
 

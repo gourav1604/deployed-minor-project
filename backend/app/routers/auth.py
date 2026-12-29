@@ -20,7 +20,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> TokenR
             detail="Invalid username or password.",
         )
     token = create_access_token(account.username, account.role)
-    response.set_cookie("astra_session", token, max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    response.set_cookie("gatescribe_demo_session", token, max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
                         httponly=True, secure=request.url.scheme == "https", samesite="strict", path="/api")
     response.headers["Cache-Control"] = "no-store"
     return TokenResponse(
@@ -36,5 +36,5 @@ def get_me(current_user: UserOut = Depends(get_current_user)) -> UserOut:
 
 @router.post("/logout")
 def logout(response: Response):
-    response.delete_cookie("astra_session", path="/api", httponly=True, samesite="strict")
+    response.delete_cookie("gatescribe_demo_session", path="/api", httponly=True, samesite="strict")
     return {"ok": True}

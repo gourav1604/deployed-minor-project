@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -14,6 +14,7 @@ from app.config import BACKEND_DIR, settings
 from app.routers import auth, backups, cameras, events, live, phone, preferences
 from app.services.preferences import clean_snapshots
 from app.seed import get_seed_accounts
+from app.security import require_user_or_admin
 from app.services.phone_ssl import phone_https_server
 from app.services.video_processor import camera_runner, live_runner, phone_runner, preload_recorded_detector
 
@@ -68,6 +69,7 @@ handset.add_api_route("/phone", phone.phone_camera_page, methods=["GET"])
 handset.add_api_route("/api/phone/frame", phone.upload_phone_frame, methods=["POST"])
 
 app = FastAPI(
+    docs_url=None, redoc_url=None, openapi_url=None,
     title="GateScribe · Bus Entry/Exit API",
     version="2.0.0",
     description="Minimal gate bus detection (YOLO11 + ByteTrack) and entry/exit time logger.",
@@ -112,9 +114,18 @@ app.include_router(phone.router)
 @app.get("/api/health", tags=["Health"])
 def health_check():
     return {
+        "service": "gatescribe-college-demo",
         "status": "ok",
         "timezone": settings.TIMEZONE,
     }
+
+
+@app.get("/api/sistec-gate/{name}", dependencies=[Depends(require_user_or_admin)])
+def gate_image(name: str):
+    folder = BACKEND_DIR.parent / "frontend" / "public" / "sistec-gate"
+    if name not in {"entry.webp", "exit.webp", "in.jpg", "out.jpg", "side.jpg"} or not (folder / name).is_file():
+        raise HTTPException(404, "Gate image unavailable.")
+    return FileResponse(folder / name, headers={"Cache-Control": "private, no-store"})
 
 
 # A local build needs just one process. Docker serves the same build via nginx.
@@ -125,4 +136,4 @@ if (web / "index.html").is_file():
 
     for page in ("/", "/live", "/camera", "/register", "/reports", "/settings"):
         app.add_api_route(page, dashboard, methods=["GET"], include_in_schema=False)
-    app.mount("/", StaticFiles(directory=web), name="dashboard")
+    app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")

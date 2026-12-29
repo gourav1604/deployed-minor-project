@@ -1,4 +1,15 @@
-# GateScribe
+# GateScribe college demo
+
+This checkout runs independently on port 8124. It has its own accounts, configuration, video and database. The original project on port 8123 can stay open.
+
+## Share a temporary Cloudflare link
+
+1. Run **Start-GateScribe.cmd** and verify the [local monitor](http://127.0.0.1:8124/live?view=video). Keep the server running.
+2. Install [cloudflared](https://developers.cloudflare.com/tunnel/downloads/) if you do not have it. The launcher checks for a portable Windows binary in `.git/gatescribe-tools/` before looking on PATH.
+3. Run **Share-Cloudflare.cmd** in this folder. Wait for **Verified GateScribe link**. If public DNS is unavailable, use the local dashboard. Anyone with the URL can reach the login screen. Use the viewer account for a read-only demonstration and keep the admin password private.
+4. Stop sharing with **Ctrl+C** in the tunnel window. **Stop-Cloudflare.cmd** also stops this checkout’s portable Windows connector when running in the background. The local dashboard stays available. A new tunnel generates a different URL.
+
+Only the dashboard port is shared. Keep the phone and laptop on the same local network for pairing. Internet access is required for the tunnel. Keep the local monitor available for an offline presentation.
 
 **SISTec campus bus entry and exit register**
 
@@ -34,8 +45,8 @@ git --version
 Run these commands in a writable folder. The last command starts both the dashboard and API.
 
 ```powershell
-git clone https://github.com/gourav1604/MAIN-FINAL-PROJECT---1.git GateScribe
-cd GateScribe
+git clone https://github.com/gourav1604/deployed-minor-project.git GateScribeDemo
+cd GateScribeDemo
 python scripts/start.py
 ```
 
@@ -43,7 +54,7 @@ If you downloaded the GitHub ZIP, extract it completely. Open the folder contain
 
 The first run needs internet access and can take several minutes. The launcher generates a private `.env`, creates `backend/.venv`, installs Python packages, verifies the YOLO11n weights, installs the frontend dependencies and builds the web app. There is no separate database server or virtual environment activation step.
 
-Once the server is running, open **[http://127.0.0.1:8123](http://127.0.0.1:8123)** in a regular Chrome or Edge window on the same PC. Leave PowerShell open while using GateScribe. Press **Ctrl+C** in that window to stop the server.
+Once the server is running, open **[http://127.0.0.1:8124](http://127.0.0.1:8124)** in a regular Chrome or Edge window on the same PC. Leave PowerShell open while using GateScribe. Press **Ctrl+C** in that window to stop the server.
 
 ### 3. Sign in
 
@@ -107,7 +118,7 @@ At the camera cut, GateScribe resets tracking and changes the virtual line. This
 4. Set the blue line and green inside point for this view. Phone calibration is stored separately from recorded video.
 5. Select **Save and open monitor → Start detection**. Use **Live data** to review camera events. Stop detection on the computer and the camera on the phone when finished.
 
-The phone service uses a local HTTPS certificate on port `8543`. If the phone cannot use the certificate, try **Manual pairing and USB** with an authorized Android device, or **IP camera app** with a trusted MJPEG or RTSP stream. Keep the QR link private. **New pairing code** invalidates the old link.
+The phone service uses a local HTTPS certificate on port `8544`. If the phone cannot use the certificate, try **Manual pairing and USB** with an authorized Android device, or **IP camera app** with a trusted MJPEG or RTSP stream. Keep the QR link private. **New pairing code** invalidates the old link.
 
 Laptop webcam and RTSP sources are also available under **Camera Setup**. Run one detection source at a time.
 
@@ -137,18 +148,18 @@ The project covers gate crossings only. It does not identify individual buses, r
 | --- | --- |
 | Python or npm is missing | Reopen PowerShell after installing the prerequisites. Check the versions above. Use `npm.cmd` in PowerShell. |
 | Sign-in fails | Use the generated `.env` from this installation. Check the username and omit quotes when entering the password. |
-| The dashboard does not load | Keep the launcher running. Check [the health endpoint](http://127.0.0.1:8123/api/health) for `"status":"ok"`. If port 8123 is occupied, use the alternate port command below. |
+| The dashboard does not load | Keep the launcher running. Check [the health endpoint](http://127.0.0.1:8124/api/health) for `"status":"ok"`. If port 8124 is occupied, use the alternate port command below. |
 | No built-in video button | Upload your own recording, or install the private MP4 at the exact path above and restart. |
 | The model download fails | Check access to GitHub release assets, then run `python scripts/download_models.py` and restart. If a checksum fails, move the old model aside first. |
 | No crossings appear | Verify the selected data source and date filter. Check that a bus crosses between the endpoints and moves beyond the margin. |
 | The monitor shows **Syncing detection** | Close other CPU-intensive applications. Leave GateScribe running between rehearsal and presentation. It reuses predictions for identical video frames while tracking and logging each new session separately. |
-| Phone preview is missing | Check the selected LAN address, OpenSSL, pairing code and access to port 8543 on the trusted private network. |
+| Phone preview is missing | Check the selected LAN address, OpenSSL, pairing code and access to port 8544 on the trusted private network. |
 | Spreadsheet will not open | Download from a regular browser window. Check that the saved file ends in `.csv` or `.xlsx` and open it in a spreadsheet application. |
 
-To start on a different dashboard port in PowerShell, use the following commands and open [http://127.0.0.1:8124](http://127.0.0.1:8124).
+To start on a different dashboard port in PowerShell, use the following commands and open [http://127.0.0.1:8125](http://127.0.0.1:8125).
 
 ```powershell
-$env:DASHBOARD_PORT = "8124"
+$env:DASHBOARD_PORT = "8125"
 python scripts/start.py
 ```
 

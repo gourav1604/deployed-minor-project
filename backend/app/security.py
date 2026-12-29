@@ -70,10 +70,10 @@ def _user_from_jwt(raw_token: str) -> UserOut:
 
 def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    astra_session: Optional[str] = Cookie(default=None),
+    gatescribe_demo_session: Optional[str] = Cookie(default=None),
 ) -> UserOut:
-    if credentials is None and astra_session:
-        return _user_from_jwt(astra_session)
+    if credentials is None and gatescribe_demo_session:
+        return _user_from_jwt(gatescribe_demo_session)
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

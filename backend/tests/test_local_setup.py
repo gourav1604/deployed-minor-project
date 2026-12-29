@@ -23,6 +23,22 @@ def test_guard_cookie_and_sign_out(client):
     assert client.get("/api/events").status_code == 401
 
 
+def test_college_tunnel_guards_images_and_identifies_origin(client, user_headers, monkeypatch, tmp_path):
+    from app import main
+    monkeypatch.setattr(main, "BACKEND_DIR", tmp_path / "backend")
+    folder = tmp_path / "frontend" / "public" / "sistec-gate"
+    folder.mkdir(parents=True)
+    (folder / "entry.webp").write_bytes(b"test image")
+    assert client.get("/api/health").json()["service"] == "gatescribe-college-demo"
+    for path in ("/sistec-gate/entry.webp", "/openapi.json", "/docs", "/.env"):
+        assert client.get(path).status_code == 404
+    assert client.get("/api/sistec-gate/entry.webp").status_code == 401
+    response = client.get("/api/sistec-gate/entry.webp", headers=user_headers)
+    assert response.content == b"test image"
+    assert "no-store" in response.headers["cache-control"]
+    assert client.get("/api/sistec-gate/other.jpg", headers=user_headers).status_code == 404
+
+
 def test_phone_qr_admin_only(client, monkeypatch, admin_headers, user_headers):
     monkeypatch.setattr(cameras.phone_https_server, "is_running", lambda: True)
     monkeypatch.setattr(cameras, "get_lan_ipv4_addresses", lambda: ["192.168.10.8"])
